@@ -226,3 +226,24 @@ async def test_delete_confirmation_works_in_both_protocol_eras(
     else:
         assert payload["deleted"] is True
         api_client.delete.assert_called_once_with("doc-1")
+
+
+def test_streamable_http_app_is_stateless_after_restart():
+    """A legacy client's session id from before a restart must not break calls.
+
+    server.run() starts the HTTP transport with stateless_http=True; the same
+    option on streamable_http_app() makes the manager answer without a session.
+    Without it the SDK answers an unknown session id with 404.
+    """
+    from starlette.testclient import TestClient
+
+    app = mcp.streamable_http_app(stateless_http=True, json_response=True)
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Mcp-Session-Id": "id-from-before-the-restart",
+    }
+    body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    with TestClient(app) as client:
+        response = client.post("/mcp", json=body, headers=headers)
+    assert response.status_code not in (400, 404), response.text
