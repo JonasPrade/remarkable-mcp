@@ -431,6 +431,9 @@ def run(
             transport=transport,
             host=host,
             port=port,
+            # No per-client session state: the device queue and cloud client are
+            # process-wide, so a restart must not invalidate client sessions.
+            stateless_http=True,
             transport_security=_transport_security_for_host(host),
         )
         return

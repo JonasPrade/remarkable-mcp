@@ -6644,6 +6644,7 @@ class TestCLIFlags:
             transport="streamable-http",
             host="192.0.2.10",
             port=9000,
+            stateless_http=True,
             transport_security=security,
         )
         middleware = TransportSecurityMiddleware(security)
