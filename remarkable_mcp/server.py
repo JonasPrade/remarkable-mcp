@@ -11,6 +11,7 @@ from typing import AsyncIterator
 from urllib.parse import quote, unquote
 
 from mcp.server import MCPServer
+from mcp.server.apps import Apps
 from mcp.server.mcpserver import Context
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -351,6 +352,10 @@ mcp = RemarkableMCP(
     instructions=_build_instructions(),
     version=_SERVER_VERSION,
     lifespan=lifespan,
+    # Advertise the MCP Apps UI extension (io.modelcontextprotocol/ui) in the
+    # server capabilities. The empty Apps() contributes no tools/resources; the
+    # canvas tool + ui:// resource are registered by app_canvas below.
+    extensions=[Apps()],
 )
 
 # Import tools, resources, and prompts to register them

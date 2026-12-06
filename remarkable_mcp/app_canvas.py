@@ -618,19 +618,207 @@ _CANVAS_HTML = """<!doctype html>
 """
 
 
-async def _render_canvas_page(document: str, page: int, ctx: Optional[Context]):
+# Long-edge cap for the preview image carried in structuredContent. The full
+# render (~2048 px long edge) is only sent when the app asks for it
+# (remarkable_canvas_page(full_resolution=True)).
+PREVIEW_MAX_EDGE = 1200
+PREVIEW_JPEG_QUALITY = 82
+
+
+def _encode_page_image(png_data: bytes, full_resolution: bool) -> dict:
+    """Encode the rendered page for structuredContent.
+
+    Full resolution returns the render untouched (PNG). Otherwise the page is
+    downscaled to ``PREVIEW_MAX_EDGE`` on its long edge, converted to grayscale
+    when all channels are identical (typical ink on paper), and encoded as both
+    an optimized PNG and a JPEG; the smaller one wins. Any imaging failure falls
+    back to the original PNG so the page is never lost.
+
+    Returns ``{"bytes", "mime", "width", "height", "full_resolution"}``.
+    """
+    import io
+
+    try:
+        from PIL import Image, ImageChops
+
+        with Image.open(io.BytesIO(png_data)) as src:
+            src.load()
+            size = src.size
+            if full_resolution:
+                return {
+                    "bytes": png_data,
+                    "mime": "image/png",
+                    "width": size[0],
+                    "height": size[1],
+                    "full_resolution": True,
+                }
+            im = src.convert("RGB")
+
+        if max(im.size) > PREVIEW_MAX_EDGE:
+            im.thumbnail((PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE), Image.LANCZOS)
+        r, g, b = im.split()
+        if (
+            ImageChops.difference(r, g).getbbox() is None
+            and ImageChops.difference(g, b).getbbox() is None
+        ):
+            im = r  # pure gray: one channel carries everything
+
+        png_buf = io.BytesIO()
+        im.save(png_buf, format="PNG", optimize=True)
+        jpg_buf = io.BytesIO()
+        im.save(jpg_buf, format="JPEG", quality=PREVIEW_JPEG_QUALITY, optimize=True)
+        png_bytes, jpg_bytes = png_buf.getvalue(), jpg_buf.getvalue()
+        if len(jpg_bytes) < len(png_bytes):
+            data, mime = jpg_bytes, "image/jpeg"
+        else:
+            data, mime = png_bytes, "image/png"
+        return {
+            "bytes": data,
+            "mime": mime,
+            "width": im.size[0],
+            "height": im.size[1],
+            "full_resolution": False,
+        }
+    except Exception:
+        logger.debug("Preview encoding failed; sending the original render.", exc_info=True)
+        return {
+            "bytes": png_data,
+            "mime": "image/png",
+            "width": None,
+            "height": None,
+            "full_resolution": True,
+        }
+
+
+def _page_has_annotation_layer(zip_path, page: int) -> bool:
+    """Whether cPages page ``page`` has its own ``.rm`` layer in the zip."""
+    import json
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = zf.namelist()
+            content = next((n for n in names if n.endswith(".content")), None)
+            if content is None:
+                return False
+            data = json.loads(zf.read(content).decode("utf-8"))
+        pages = (data.get("cPages") or {}).get("pages")
+        if isinstance(pages, list):
+            ids = [p.get("id") for p in pages if isinstance(p, dict)]
+        else:
+            ids = [p for p in data.get("pages") or [] if isinstance(p, str)]
+        if not 1 <= page <= len(ids) or not ids[page - 1]:
+            return False
+        return any(n.endswith(f"{ids[page - 1]}.rm") for n in names)
+    except Exception:
+        return False
+
+
+def _extract_page_text(zip_path, page: int) -> dict:
+    """Cheap per-page text: typed text, PDF text layer and highlights.
+
+    No OCR here (see _ocr_page_png). Returns
+    ``{"typed": str, "pdf": str, "highlights": [str]}``.
+    """
+    import tempfile
+    import zipfile
+    from pathlib import Path
+
+    from remarkable_mcp.extract import (
+        _extract_page_annotations,
+        _get_ordered_rm_files,
+        _resolve_pdf_page_index,
+        _select_rm_file_for_page,
+        extract_text_from_rm_file,
+    )
+
+    typed: list = []
+    highlights: list = []
+    pdf_text = ""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(tmpdir_path)
+
+        rm_file = _select_rm_file_for_page(tmpdir_path, _get_ordered_rm_files(tmpdir_path), page)
+        if rm_file is not None and rm_file.exists():
+            typed = extract_text_from_rm_file(rm_file)
+            highlights = _extract_page_annotations(rm_file)[0]
+
+        pdf_files = list(tmpdir_path.glob("**/*.pdf"))
+        if pdf_files:
+            index = _resolve_pdf_page_index(tmpdir_path, page)
+            if index is not None:
+                import fitz
+
+                stems = {p.stem for p in tmpdir_path.glob("*.content")}
+                matching = [p for p in pdf_files if p.stem in stems]
+                pdf_path = matching[0] if matching else sorted(pdf_files)[0]
+                with fitz.open(pdf_path) as doc:
+                    if 0 <= index < len(doc):
+                        pdf_text = doc[index].get_text().strip()
+
+    return {"typed": "\n".join(typed).strip(), "pdf": pdf_text, "highlights": highlights}
+
+
+def _ocr_page_png(png_data: bytes) -> Optional[str]:
+    """OCR one rendered page with the configured backend (opt-in only)."""
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from remarkable_mcp.extract import get_ocr_backend
+    from remarkable_mcp.tools import _ocr_png_google_vision, _ocr_png_tesseract
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp.write(png_data)
+        path = Path(tmp.name)
+    try:
+        backend = get_ocr_backend()
+        text = None
+        if backend == "google" or (backend == "auto" and os.environ.get("GOOGLE_VISION_API_KEY")):
+            text = _ocr_png_google_vision(path)
+        if text is None:
+            text = _ocr_png_tesseract(path)
+        return text
+    finally:
+        path.unlink(missing_ok=True)
+
+
+async def _render_canvas_page(
+    document: str,
+    page: int,
+    ctx: Optional[Context],
+    *,
+    embed_image: Optional[bool] = None,
+    full_resolution: bool = False,
+    include_text: bool = False,
+    include_ocr: bool = False,
+):
     """Resolve a document, render the requested page, and build the app payload.
 
-    Returns a CallToolResult carrying both an embedded PNG (so non-app clients
-    still see the page) and structuredContent (the data the canvas app reads).
+    Returns a CallToolResult with a text digest for the model and
+    structuredContent (the data the canvas app reads). The full PNG is embedded
+    in ``content`` only when ``embed_image`` is true (default: when the client
+    is not app-capable, so it still sees the page).
     On failure returns a make_error JSON string. Mirrors remarkable_image by
     converting unexpected transport/auth errors into structured guidance rather
     than letting them surface as a bare exception string.
     """
     from remarkable_mcp.responses import make_error
 
+    if embed_image is None:
+        embed_image = ctx is None or not client_supports_apps(ctx)
     try:
-        return await _render_canvas_page_impl(document, page, ctx)
+        return await _render_canvas_page_impl(
+            document,
+            page,
+            ctx,
+            embed_image=embed_image,
+            full_resolution=full_resolution,
+            include_text=include_text,
+            include_ocr=include_ocr,
+        )
     except Exception as e:
         logger.exception("Canvas render failed")
         return make_error(
@@ -643,7 +831,16 @@ async def _render_canvas_page(document: str, page: int, ctx: Optional[Context]):
         )
 
 
-async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Context]):
+async def _render_canvas_page_impl(
+    document: str,
+    page: int,
+    ctx: Optional[Context],
+    *,
+    embed_image: bool = True,
+    full_resolution: bool = False,
+    include_text: bool = False,
+    include_ocr: bool = False,
+):
     """Implementation behind _render_canvas_page (see that wrapper for errors)."""
     # Imported lazily to avoid any import-order coupling with tools.py, which is
     # imported before this module is registered.
@@ -659,11 +856,13 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
     )
     from remarkable_mcp.concurrency import run_blocking
     from remarkable_mcp.extract import (
+        document_zip_has_pdf_underlay,
         find_similar_documents,
         get_background_color,
         get_document_file_type,
         get_document_page_count,
         render_mapped_pdf_page_from_document_zip,
+        render_merged_page_from_document_zip,
         render_page_full_page_from_document_zip,
         render_tablet_pdf_page_to_png,
     )
@@ -706,6 +905,7 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
         tmp.write(raw_doc)
         tmp_path = Path(tmp.name)
 
+    text_info: dict = {}
     try:
         total_pages = await run_blocking(get_document_page_count, tmp_path)
         file_type = await run_blocking(get_document_file_type, tmp_path)
@@ -725,20 +925,45 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
                 suggestion=f"Use page=1 to {total_pages} to view different pages.",
             )
 
-        # Full-page render addressed by cPages index (coherent with the write
-        # tool) so the overlay's normalized coordinates map exactly onto stroke
-        # space and blank pages still render. paper_size is the page's own
-        # coordinate extent, surfaced so the model can draw in-bounds.
+        png_data = None
         paper_size = None
-        full = await run_blocking(
-            render_page_full_page_from_document_zip, tmp_path, page, background_color=background
-        )
-        render_source = "strokes"
-        if full is not None:
-            png_data, paper_wh = full
-            paper_size = [round(paper_wh[0]), round(paper_wh[1])]
-        else:
-            png_data = None
+        render_source = None
+        render_note = None
+
+        # PDF-backed documents (typed or annotated PDFs/EPUBs): composite the
+        # PDF underlay with the page's annotation layer. The full-page stroke
+        # renderer below would otherwise draw a blank page for every cPages
+        # entry without a .rm file and the PDF would never appear. A page with
+        # no PDF underlay (user-added page) falls through to the stroke path.
+        if await run_blocking(document_zip_has_pdf_underlay, tmp_path):
+            merged, note = await run_blocking(
+                render_merged_page_from_document_zip,
+                tmp_path,
+                page,
+                background_color=background,
+            )
+            if merged is not None and (note is None or note.startswith("Annotation overlay")):
+                png_data = merged
+                render_note = note
+                annotated = await run_blocking(_page_has_annotation_layer, tmp_path, page)
+                render_source = "merged" if annotated else "pdf"
+
+        # Notebooks (and PDF pages without an underlay): full-page render
+        # addressed by cPages index (coherent with the write tool) so the
+        # overlay's normalized coordinates map exactly onto stroke space and
+        # blank pages still render. paper_size is the page's own coordinate
+        # extent, surfaced so the model can draw in-bounds.
+        if png_data is None:
+            full = await run_blocking(
+                render_page_full_page_from_document_zip,
+                tmp_path,
+                page,
+                background_color=background,
+            )
+            if full is not None:
+                png_data, paper_wh = full
+                paper_size = [round(paper_wh[0]), round(paper_wh[1])]
+                render_source = "strokes"
         if png_data is None:
             png_data, has_source_pdf = await run_blocking(
                 render_mapped_pdf_page_from_document_zip, tmp_path, page
@@ -759,12 +984,31 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
                     "missing. Try remarkable_read() to extract text instead."
                 ),
             )
+
+        if include_text:
+            # Text is best-effort: a failure here must never cost the image.
+            try:
+                parts = await run_blocking(_extract_page_text, tmp_path, page)
+                text_info["page_highlights"] = parts["highlights"]
+                sections = [("typed", parts["typed"]), ("pdf", parts["pdf"])]
+                if include_ocr:
+                    ocr = await run_blocking(_ocr_page_png, png_data)
+                    sections.append(("ocr", (ocr or "").strip()))
+                present = [(src, txt) for src, txt in sections if txt]
+                text_info["page_text"] = "\n\n".join(txt for _, txt in present)
+                text_info["text_source"] = present[0][0] if present else "none"
+            except Exception as e:
+                logger.debug("Canvas page text extraction failed", exc_info=True)
+                text_info = {
+                    "page_text": None,
+                    "page_highlights": [],
+                    "text_source": "none",
+                    "text_error": f"{type(e).__name__}: {e}",
+                }
     finally:
         tmp_path.unlink(missing_ok=True)
 
     doc_path = _apply_root_filter(get_item_path(target_doc, items_by_id))
-    png_base64 = base64.b64encode(png_data).decode("utf-8")
-    data_uri = f"data:image/png;base64,{png_base64}"
 
     width_px = height_px = None
     try:
@@ -776,6 +1020,11 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
             width_px, height_px = im.size
     except Exception:
         pass
+
+    encoded = _encode_page_image(png_data, full_resolution)
+    data_uri = f"data:{encoded['mime']};base64," + base64.b64encode(encoded["bytes"]).decode(
+        "ascii"
+    )
 
     from remarkable_mcp.write_tools import write_enabled
 
@@ -793,19 +1042,29 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
         "document_name": target_doc.VissibleName,
         "page": page,
         "total_pages": total_pages,
+        # Preview (or full render when full_resolution) as a data: URI; the
+        # default MCP Apps CSP allows img-src data:. png_data_uri is kept as a
+        # compatibility alias and may hold a JPEG (see image_mime).
+        "image_data_uri": data_uri,
         "png_data_uri": data_uri,
+        "image_mime": encoded["mime"],
+        "image_bytes": len(encoded["bytes"]),
+        "image_width_px": encoded["width"],
+        "image_height_px": encoded["height"],
+        "full_resolution": encoded["full_resolution"],
         "page_width_px": width_px,
         "page_height_px": height_px,
         "paper_size": paper_size,
         "render_source": render_source,
+        "render_note": render_note,
         "file_type": file_type,
         "transport": transport,
         "write_mode": write_mode,
         "writable": writable,
     }
+    if include_text:
+        structured.update(text_info)
 
-    resource_uri = f"remarkableimg:///{doc_path.lstrip('/')}.page-{page}.png"
-    blob = types.BlobResourceContents(uri=resource_uri, mime_type="image/png", blob=png_base64)
     # Audience split (MCP content annotations): the rendered page image is for the
     # USER (it's large base64 the model never needs to read), while a lean text
     # digest carries the page/doc/writable facts the model may want — keeping the
@@ -836,21 +1095,33 @@ async def _render_canvas_page_impl(document: str, page: int, ctx: Optional[Conte
             " To append a blank page to this notebook, call"
             ' remarkable_author(method="add_page", document).'
         )
-    digest += " Rendered in the interactive canvas; the page image is shown to the user."
-    info = types.TextContent(
-        type="text",
-        text=digest,
-        annotations=types.Annotations(audience=["assistant"]),
-    )
-    image = types.EmbeddedResource(
-        type="resource",
-        resource=blob,
-        annotations=types.Annotations(audience=["user"]),
-    )
-    return types.CallToolResult(
-        content=[info, image],
-        structured_content=structured,
-    )
+    if embed_image:
+        digest += " The rendered page image is attached for the user."
+    else:
+        digest += (
+            " The page is shown to the user in the interactive canvas; the image is"
+            " not included here (use remarkable_image or remarkable_read to inspect it)."
+        )
+    content: list = [
+        types.TextContent(
+            type="text",
+            text=digest,
+            annotations=types.Annotations(audience=["assistant"]),
+        )
+    ]
+    if embed_image:
+        png_base64 = base64.b64encode(png_data).decode("utf-8")
+        resource_uri = f"remarkableimg:///{doc_path.lstrip('/')}.page-{page}.png"
+        content.append(
+            types.EmbeddedResource(
+                type="resource",
+                resource=types.BlobResourceContents(
+                    uri=resource_uri, mime_type="image/png", blob=png_base64
+                ),
+                annotations=types.Annotations(audience=["user"]),
+            )
+        )
+    return types.CallToolResult(content=content, structured_content=structured)
 
 
 def register_app_tools():
@@ -863,7 +1134,14 @@ def register_app_tools():
     """
     from remarkable_mcp.server import mcp
 
-    @mcp.resource(CANVAS_RESOURCE_URI, mime_type=APP_UI_MIME)
+    # _meta.ui per SEP-1865. No csp: the app loads nothing external and the
+    # default CSP already allows data: images. prefersBorder=False because the
+    # canvas draws its own page frame/toolbar chrome edge to edge.
+    @mcp.resource(
+        CANVAS_RESOURCE_URI,
+        mime_type=APP_UI_MIME,
+        meta={"ui": {"prefersBorder": False}},
+    )
     def remarkable_canvas_ui() -> str:
         """HTML for the reMarkable interactive canvas app (MCP Apps surface)."""
         return _CANVAS_HTML
@@ -910,12 +1188,48 @@ def register_app_tools():
         - remarkable_canvas("/Work/Sketches/Wireframe", page=3)
         </examples>
         """
-        result = await _render_canvas_page(document, page, ctx)
-        # When the client can't render the app, a short note is helpful; the
-        # embedded image is already included for those clients.
-        if isinstance(result, types.CallToolResult) and ctx is not None:
-            if not client_supports_apps(ctx):
-                logger.debug("Client does not advertise MCP Apps UI; returning image only.")
-        return result
+        # App-capable clients render the page in the canvas, so the model only
+        # gets the text digest; everyone else also gets the embedded PNG.
+        embed = ctx is None or not client_supports_apps(ctx)
+        return await _render_canvas_page(document, page, ctx, embed_image=embed)
+
+    @mcp.tool(
+        structured_output=False,
+        annotations=CANVAS_ANNOTATIONS,
+        meta={"ui": {"resourceUri": CANVAS_RESOURCE_URI, "visibility": ["app"]}},
+    )
+    async def remarkable_canvas_page(
+        document: str,
+        page: int = 1,
+        full_resolution: bool = False,
+        include_text: bool = False,
+        include_ocr: bool = False,
+        ctx: Optional[Context] = None,
+    ):
+        """
+        <usecase>App-only page fetch for the reMarkable canvas (hidden from the
+        model via _meta.ui.visibility=["app"]).</usecase>
+        <instructions>
+        Returns the same structuredContent as remarkable_canvas for the given
+        page; content is only a short text digest (no embedded image).
+        </instructions>
+        <parameters>
+        - document, page: as for remarkable_canvas
+        - full_resolution: send the full render instead of the preview
+        - include_text: add page_text, page_highlights and text_source (typed
+          text / PDF text layer)
+        - include_ocr: with include_text, also OCR this page with the configured
+          backend
+        </parameters>
+        """
+        return await _render_canvas_page(
+            document,
+            page,
+            ctx,
+            embed_image=False,
+            full_resolution=full_resolution,
+            include_text=include_text,
+            include_ocr=include_ocr,
+        )
 
     logger.info("Registered interactive canvas app (ui=%s).", CANVAS_RESOURCE_URI)
