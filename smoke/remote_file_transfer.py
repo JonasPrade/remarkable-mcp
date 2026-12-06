@@ -16,6 +16,7 @@ Befehle:
 
 import argparse
 import base64
+import hashlib
 import json
 import sys
 import urllib.request
@@ -134,16 +135,19 @@ def main():
             ),
         )
     elif a.cmd == "link":
+        pdf = test_pdf(a.arg)
         link = call(
             "remarkable_upload_link",
             document_name=a.arg,
+            size=len(pdf),
+            sha256=hashlib.sha256(pdf).hexdigest(),
             parent_folder=FOLDER,
             tags=["mcp-test"],
             create_folders=True,
         )
         show("link anfordern", link)
         if "upload_url" in link:
-            req = urllib.request.Request(link["upload_url"], data=test_pdf(a.arg), method="PUT")
+            req = urllib.request.Request(link["upload_url"], data=pdf, method="PUT")
             try:
                 with urllib.request.urlopen(req, timeout=300) as resp:
                     show(f"PUT {resp.status}", json.loads(resp.read()))
