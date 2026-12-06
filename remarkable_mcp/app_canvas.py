@@ -49,90 +49,164 @@ CANVAS_ANNOTATIONS = types.ToolAnnotations(read_only_hint=True, open_world_hint=
 # headaches. The bridge wiring follows SEP-1865 and still needs validation
 # against a real app host (ChatGPT/Claude/VS Code/Inspector).
 _CANVAS_HTML = """<!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>reMarkable Canvas</title>
 <style>
-  :root { color-scheme: light dark; }
+  /* Tokens fall back to the host's MCP Apps style variables when provided. */
+  :root {
+    color-scheme: light;
+    --bg: var(--color-background-primary, #ffffff);
+    --bg2: var(--color-background-secondary, #f1f1f1);
+    --fg: var(--color-text-primary, #1c1c1c);
+    --fg2: var(--color-text-secondary, #5c5c5c);
+    --bd: var(--color-border-primary, rgba(0,0,0,.2));
+    --warn: var(--color-text-warning, #8a5a00);
+    --danger: var(--color-text-danger, #c62828);
+    --ok: var(--color-text-success, #2e7d32);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: var(--color-background-primary, #1e1e1e);
+      --bg2: var(--color-background-secondary, #2d2d2d);
+      --fg: var(--color-text-primary, #e8e8e8);
+      --fg2: var(--color-text-secondary, #a8a8a8);
+      --bd: var(--color-border-primary, rgba(255,255,255,.2));
+      --warn: var(--color-text-warning, #ffd479);
+      --danger: var(--color-text-danger, #ff8a80);
+      --ok: var(--color-text-success, #81c784);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: var(--color-background-primary, #1e1e1e);
+    --bg2: var(--color-background-secondary, #2d2d2d);
+    --fg: var(--color-text-primary, #e8e8e8);
+    --fg2: var(--color-text-secondary, #a8a8a8);
+    --bd: var(--color-border-primary, rgba(255,255,255,.2));
+    --warn: var(--color-text-warning, #ffd479);
+    --danger: var(--color-text-danger, #ff8a80);
+    --ok: var(--color-text-success, #81c784);
+  }
   html, body { margin: 0; }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    display: flex; flex-direction: column; background: #1e1e1e; color: #e8e8e8;
+    font-family: var(--font);
+    display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
   }
   header {
     display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem;
-    border-bottom: 1px solid rgba(255,255,255,.12); flex: 0 0 auto;
-    position: sticky; top: 0; background: #1e1e1e; z-index: 2; flex-wrap: wrap;
+    border-bottom: 1px solid var(--bd); flex: 0 0 auto;
+    position: sticky; top: 0; background: var(--bg); z-index: 2; flex-wrap: wrap;
   }
   header .title { font-weight: 600; flex: 1 1 auto; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
   button {
     font: inherit; padding: .35rem .7rem; border-radius: .4rem; cursor: pointer;
-    border: 1px solid rgba(255,255,255,.2); background: #2d2d2d; color: inherit;
+    border: 1px solid var(--bd); background: var(--bg2); color: inherit;
   }
   button:disabled { opacity: .4; cursor: default; }
   .pageinfo { font-variant-numeric: tabular-nums; min-width: 5rem; text-align: center; }
-  main { flex: 1 1 auto; display: flex; align-items: flex-start;
-    justify-content: center; padding: 1rem; }
+  main { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: flex-start;
+    justify-content: center; gap: 1rem; padding: 1rem; }
+  #pagecol { flex: 1 1 100%; min-width: 0; display: flex; justify-content: center; }
+  #textpanel { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: .4rem; }
+  #textpanel[hidden] { display: none; }
+  @media (min-width: 700px) {
+    main.withtext #pagecol { flex: 0 0 62%; max-width: 62%; }
+    main.withtext #textpanel { flex: 1 1 0; }
+  }
+  #textpanel textarea { box-sizing: border-box; width: 100%; height: 200px; resize: vertical;
+    font: inherit; padding: .5rem; border-radius: .4rem; border: 1px solid var(--bd);
+    background: var(--bg2); color: inherit; }
+  #textpanel .row { display: flex; flex-wrap: wrap; gap: .4rem; }
+  #textpanel .meta, #hl { font-size: .8rem; color: var(--fg2); }
+  #texterr { font-size: .85rem; color: var(--danger); }
   img { display: block; max-width: 100%; height: auto; background: #fbfbfb;
-    box-shadow: 0 1px 8px rgba(0,0,0,.4); border-radius: 2px; }
+    box-shadow: 0 1px 8px rgba(0,0,0,.35); border-radius: 2px; }
   .blankpage { display: block; max-width: 100%; background: #fbfbfb;
-    box-shadow: 0 1px 8px rgba(0,0,0,.4); border-radius: 2px; }
-  .status { padding: 1rem; opacity: .8; }
+    box-shadow: 0 1px 8px rgba(0,0,0,.35); border-radius: 2px; }
+  .status { padding: 1rem; color: var(--fg2); }
+  .status.err { color: var(--danger); }
   .stage { position: relative; display: inline-block; line-height: 0; }
   .stage canvas.ink { position: absolute; left: 0; top: 0;
     touch-action: none; cursor: crosshair; }
   .tools { display: flex; align-items: center; gap: .4rem; }
   .tools[hidden] { display: none; }
   select { font: inherit; padding: .3rem; border-radius: .4rem;
-    background: #2d2d2d; color: inherit; border: 1px solid rgba(255,255,255,.2); }
-  footer { flex: 0 0 auto; padding: .35rem .75rem; font-size: .8rem; opacity: .6;
-    border-top: 1px solid rgba(255,255,255,.12); }
-  footer .dirty { color: #ffd479; }
+    background: var(--bg2); color: inherit; border: 1px solid var(--bd); }
+  footer { flex: 0 0 auto; padding: .35rem .75rem; font-size: .8rem; color: var(--fg2);
+    border-top: 1px solid var(--bd); }
+  footer .dirty { color: var(--warn); }
+  footer .err { color: var(--danger); }
+  footer .ok { color: var(--ok); }
 </style>
 </head>
 <body>
   <header>
     <span class="title" id="title">reMarkable Canvas</span>
-    <button id="prev" disabled>&larr; Prev</button>
+    <button id="prev" disabled>&larr; Zur&uuml;ck</button>
     <span class="pageinfo" id="pageinfo">--</span>
-    <button id="next" disabled>Next &rarr;</button>
-    <button id="addpage" hidden>+ Page</button>
-    <button id="full" hidden>Fullscreen</button>
-    <button id="draw" hidden>Draw</button>
+    <button id="next" disabled>Weiter &rarr;</button>
+    <button id="orig" hidden disabled>Original laden</button>
+    <button id="texttoggle" hidden disabled aria-pressed="false">Text</button>
+    <button id="addpage" hidden>+ Seite</button>
+    <button id="full" hidden>Vollbild</button>
+    <button id="draw" hidden>Zeichnen</button>
     <span class="tools" id="tools" hidden>
-      <select id="tool" title="Pen">
-        <option value="fineliner">Pen</option>
-        <option value="highlighter">Highlighter</option>
+      <select id="tool" title="Stift">
+        <option value="fineliner">Stift</option>
+        <option value="highlighter">Textmarker</option>
       </select>
-      <select id="color" title="Color">
-        <option value="black">Black</option>
-        <option value="gray">Gray</option>
-        <option value="red">Red</option>
-        <option value="blue">Blue</option>
-        <option value="yellow">Yellow</option>
+      <select id="color" title="Farbe">
+        <option value="black">Schwarz</option>
+        <option value="gray">Grau</option>
+        <option value="red">Rot</option>
+        <option value="blue">Blau</option>
+        <option value="yellow">Gelb</option>
       </select>
-      <button id="undo" disabled>Undo</button>
+      <button id="undo" disabled>R&uuml;ckg&auml;ngig</button>
     </span>
-    <button id="save" hidden disabled>Save</button>
-    <button id="cancel" hidden disabled>Cancel</button>
+    <button id="save" hidden disabled>Speichern</button>
+    <button id="cancel" hidden disabled>Abbrechen</button>
   </header>
-  <main><div class="status" id="status">Loading&hellip;</div></main>
-  <footer id="footer">Read-only viewer</footer>
+  <main id="main">
+    <div id="pagecol"><div class="status">Lade&hellip;</div></div>
+    <aside id="textpanel" hidden>
+      <div class="meta">Seitentext &middot; Quelle: <span id="textsrc">-</span></div>
+      <textarea id="textarea" spellcheck="false" placeholder="Kein Text geladen."></textarea>
+      <div id="texterr"></div>
+      <div id="hl"></div>
+      <div class="row">
+        <button id="ocr">Handschrift erkennen</button>
+        <button id="apply" disabled>Korrektur &uuml;bernehmen</button>
+        <button id="send" disabled>Ins Gespr&auml;ch senden</button>
+      </div>
+    </aside>
+  </main>
+  <footer id="footer"><span id="foot-mode">Read-only viewer</span>
+    <span id="foot-meta"></span> <span id="foot-msg"></span></footer>
 <script>
 (function () {
   "use strict";
+  var NL = String.fromCharCode(10);
   var pending = {}, rpcId = 1;
-  var state = { document: null, page: 1, total: 1, busy: false,
+  var state = { document: null, docName: "", page: 1, total: 1, busy: false,
                 displayMode: "inline", displayModes: [],
                 appReady: false, fullscreenUnsupported: false,
                 writable: false, drawing: false, cache: {}, cur: null,
                 img: null, canvas: null, fileType: "", pendingPages: 0,
                 stageEl: null, natW: 0, natH: 0, paperW: 1404, paperH: 1872,
-                transport: "", writeMode: false };
+                transport: "", writeMode: false,
+                fullRes: false, renderSource: "", imgInfo: "", noImage: false,
+                textOpen: false, textBusy: false,
+                text: { loaded: false, page: 0, original: "", source: "", error: "",
+                        highlights: [] } };
 
+  function $(id) { return document.getElementById(id); }
   function post(msg) {
     try { window.parent.postMessage(msg, "*"); } catch (e) {}
   }
@@ -146,13 +220,30 @@ _CANVAS_HTML = """<!doctype html>
   function notify(method, params) {
     post({ jsonrpc: "2.0", method: method, params: params || {} });
   }
+  function msgOf(err) {
+    if (!err) return "Unbekannter Fehler";
+    if (typeof err === "string") return err;
+    return err.message || "Unbekannter Fehler";
+  }
 
-  function setStatus(text) {
-    document.querySelector("main").innerHTML =
-      '<div class="status">' + text + "</div>";
+  function setStatus(text, isErr) {
+    var pc = $("pagecol");
+    pc.innerHTML = "";
+    var d = document.createElement("div");
+    d.className = "status" + (isErr ? " err" : "");
+    d.textContent = text;
+    pc.appendChild(d);
+    state.img = state.stageEl = state.canvas = null;
+    state.natW = state.natH = 0;
+    notifySize();
+  }
+  function setNote(text, kind) {
+    var el = $("foot-msg");
+    el.className = kind || "";
+    el.textContent = text || "";
   }
   function digOut(payload) {
-    // The host may deliver the CallToolResult directly or wrapped in params.
+    // The host delivers a bare CallToolResult; also accept common wrappers.
     if (!payload) return null;
     if (payload.structuredContent) return payload.structuredContent;
     if (payload.result && payload.result.structuredContent)
@@ -175,10 +266,62 @@ _CANVAS_HTML = """<!doctype html>
     } catch (e) {}
     return null;
   }
+  function errMsg(payload) {
+    // Readable message for a failed tool result (or null if none found).
+    var j = digText(payload);
+    if (j && j._error) {
+      var m = j._error.message || "Fehler";
+      if (j._error.suggestion) m += " (" + j._error.suggestion + ")";
+      return m;
+    }
+    var sc = digOut(payload);
+    if (sc && sc._error) return sc._error.message || "Fehler";
+    if (sc && sc.error) return String(sc.error);
+    try {
+      var r = payload && (payload.result || payload);
+      var c = r && r.content;
+      if (r && r.isError && c && c.length && c[0].text) return String(c[0].text);
+    } catch (e) {}
+    return null;
+  }
+
+  function sourceLabel(s) {
+    return ({ typed: "getippter Text", pdf: "PDF-Textebene", ocr: "Handschrifterkennung",
+      none: "kein Text" })[s] || s || "-";
+  }
+  function applyText(data) {
+    var t = state.text;
+    t.loaded = true;
+    t.page = data.page || state.page;
+    t.original = typeof data.page_text === "string" ? data.page_text : "";
+    t.source = data.text_source || "none";
+    t.error = data.text_error || "";
+    t.highlights = Array.isArray(data.page_highlights) ? data.page_highlights : [];
+    $("textarea").value = t.original;
+    refreshText();
+  }
+  function refreshText() {
+    var t = state.text;
+    $("textpanel").hidden = !state.textOpen;
+    $("main").className = state.textOpen ? "withtext" : "";
+    $("texttoggle").setAttribute("aria-pressed", state.textOpen ? "true" : "false");
+    $("textsrc").textContent = t.loaded ? sourceLabel(t.source) : "-";
+    $("texterr").textContent = t.error ? "Hinweis: " + t.error : "";
+    $("hl").textContent = t.highlights.length
+      ? "Markierungen: " + t.highlights.map(function (h) {
+          return typeof h === "string" ? h : (h && h.text) || "";
+        }).filter(Boolean).join(" | ")
+      : "";
+    $("ocr").disabled = state.textBusy || state.busy || !state.document;
+    $("apply").disabled = $("send").disabled = !t.loaded || state.textBusy;
+  }
+
   function render(data) {
     if (!data) return;
-    if (data.error) { setStatus("Error: " + data.error); return; }
+    if (data._error) { setStatus(data._error.message || "Fehler", true); return; }
+    if (data.error) { setStatus("Fehler: " + data.error, true); return; }
     if (data.document) state.document = data.document;
+    if (data.document_name) state.docName = data.document_name;
     if (data.page) state.page = data.page;
     if (data.total_pages) state.total = data.total_pages;
     if (typeof data.writable === "boolean") state.writable = data.writable;
@@ -188,15 +331,28 @@ _CANVAS_HTML = """<!doctype html>
     if (data.paper_size && data.paper_size.length === 2) {
       state.paperW = data.paper_size[0]; state.paperH = data.paper_size[1];
     }
-    document.getElementById("title").textContent =
-      data.document_name || data.document || "reMarkable Canvas";
-    if (data.png_data_uri) {
-      var m = document.querySelector("main");
+    state.fullRes = !!data.full_resolution;
+    state.renderSource = data.render_source || "";
+    var info = [];
+    if (data.image_width_px && data.image_height_px)
+      info.push(data.image_width_px + "×" + data.image_height_px + " px");
+    if (data.render_source) info.push(data.render_source);
+    if (data.full_resolution) info.push("Original");
+    state.imgInfo = info.join(" · ");
+    $("title").textContent = data.document_name || data.document || "reMarkable Canvas";
+    if ("page_text" in data || "text_source" in data) applyText(data);
+    else if (state.text.page !== state.page) {
+      state.text.loaded = false; $("textarea").value = "";
+    }
+    var uri = data.image_data_uri || data.png_data_uri;
+    state.noImage = false;
+    if (uri) {
+      var m = $("pagecol");
       m.innerHTML = "";
       var stage = document.createElement("div");
       stage.className = "stage";
       var img = document.createElement("img");
-      img.alt = "Page " + state.page;
+      img.alt = "Seite " + state.page;
       var cv = document.createElement("canvas");
       cv.className = "ink";
       stage.appendChild(img);
@@ -210,9 +366,17 @@ _CANVAS_HTML = """<!doctype html>
         state.natW = img.naturalWidth; state.natH = img.naturalHeight;
         sizeOverlay(); redrawOverlay(); notifySize();
       };
-      img.src = data.png_data_uri;
+      img.onerror = function () {
+        setStatus("Das Seitenbild konnte nicht angezeigt werden.", true);
+      };
+      img.src = uri;
+    } else {
+      state.noImage = true;
+      setStatus("Das Tool-Ergebnis enthält kein Seitenbild.", true);
     }
+    setNote("");
     refreshControls();
+    refreshText();
     notifySize();
   }
   function effectiveTotal() { return state.total + state.pendingPages; }
@@ -222,7 +386,7 @@ _CANVAS_HTML = """<!doctype html>
     // blank page sized to the document's paper aspect ratio so the user can draw
     // on it immediately; Save materializes it (remarkable_author add_page) and
     // then writes the cached strokes. Nothing touches the device until Save.
-    var m = document.querySelector("main");
+    var m = $("pagecol");
     m.innerHTML = "";
     var stage = document.createElement("div");
     stage.className = "stage";
@@ -251,31 +415,63 @@ _CANVAS_HTML = """<!doctype html>
     // reported height) and collapses the view to a thin strip in some hosts.
     var w = document.body.scrollWidth || document.documentElement.clientWidth;
     var h = document.body.scrollHeight;
+    var head = document.querySelector("header");
+    var foot = $("footer");
+    var chrome = (head ? head.offsetHeight : 0) + (foot ? foot.offsetHeight : 0);
+    var cw = document.body.clientWidth || w;
+    var panelH = state.textOpen ? $("textpanel").offsetHeight : 0;
+    var wide = cw >= 700;
+    var availW = Math.max(80, cw - 32); // main padding
+    if (state.textOpen && wide) availW = Math.max(80, (cw - 48) * 0.62);
+    var dispH = 0;
     if (state.natW && state.natH) {
-      var head = document.querySelector("header");
-      var foot = document.getElementById("footer");
-      var chrome = (head ? head.offsetHeight : 0) + (foot ? foot.offsetHeight : 0);
-      var availW = Math.max(80, (document.body.clientWidth || w) - 32); // main padding
       var dispW = Math.min(availW, state.natW);
-      var dispH = state.natH * (dispW / state.natW);
-      h = Math.ceil(chrome + dispH + 32);
+      dispH = state.natH * (dispW / state.natW);
+    } else if (!state.noImage && state.img === null && !state.stageEl) {
+      dispH = 120; // status text only
     }
-    notify("ui/notifications/size-changed", { width: w, height: h });
+    if (state.natW && state.natH || panelH) {
+      var body = (state.textOpen && !wide) ? dispH + panelH + 16 : Math.max(dispH, panelH);
+      h = Math.ceil(chrome + body + 32);
+    }
+    notify("ui/notifications/size-changed", { width: w, height: Math.max(h, 160) });
   }
   function updateDisplayModeButton() {
     // Offer the control in any app host once the handshake completes. We attempt
     // the request optimistically (some hosts honor fullscreen without advertising
     // it in availableDisplayModes) and self-correct: a declined request sets
     // fullscreenUnsupported, hiding the button so we never leave a dead control.
-    var btn = document.getElementById("full");
+    var btn = $("full");
     btn.hidden = !(state.appReady && !state.fullscreenUnsupported);
-    btn.textContent = state.displayMode === "fullscreen" ? "Exit fullscreen" : "Fullscreen";
+    btn.textContent = state.displayMode === "fullscreen" ? "Vollbild beenden" : "Vollbild";
+  }
+  function applyTheme(theme) {
+    if (theme !== "light" && theme !== "dark") return;
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.style.colorScheme = theme;
   }
   function applyHostContext(hc) {
     if (!hc) return;
     if (Array.isArray(hc.availableDisplayModes)) state.displayModes = hc.availableDisplayModes;
     if (hc.displayMode) state.displayMode = hc.displayMode;
+    applyTheme(hc.theme);
+    var st = hc.styles;
+    if (st && st.variables) {
+      for (var k in st.variables) {
+        if (st.variables[k]) document.documentElement.style.setProperty(k, st.variables[k]);
+      }
+    }
+    if (st && st.css && st.css.fonts) {
+      var fs = $("host-fonts");
+      if (!fs) {
+        fs = document.createElement("style");
+        fs.id = "host-fonts";
+        document.head.appendChild(fs);
+      }
+      fs.textContent = st.css.fonts;
+    }
     updateDisplayModeButton();
+    sizeOverlay(); redrawOverlay(); notifySize();
   }
 
   // ---- Drawing: a client-side per-page stroke cache (the transaction buffer).
@@ -290,8 +486,8 @@ _CANVAS_HTML = """<!doctype html>
     for (var k in state.cache) { if (state.cache[k]) n += state.cache[k].length; }
     return n;
   }
-  function penTool() { return document.getElementById("tool").value; }
-  function penColor() { return document.getElementById("color").value; }
+  function penTool() { return $("tool").value; }
+  function penColor() { return $("color").value; }
   function colorCss(c) {
     return ({ black: "#111", gray: "#888", red: "#e23", blue: "#36c",
       yellow: "rgba(240,220,60,.45)" })[c] || "#111";
@@ -389,7 +585,7 @@ _CANVAS_HTML = """<!doctype html>
     refreshControls();
     function fail(msg) {
       state.busy = false;
-      setStatus("Save failed: " + msg);
+      setNote("Speichern fehlgeschlagen: " + msg, "err");
       refreshControls();
     }
     // Phase B: write the cached strokes for every dirty page.
@@ -413,7 +609,7 @@ _CANVAS_HTML = """<!doctype html>
         if (out && out._error) { fail(out._error.message); return; }
         drawNext(i + 1);
       }).catch(function (err) {
-        fail(err && err.message ? err.message : err);
+        fail(msgOf(err));
       });
     }
     // Phase A: materialize the locally-added blank pages on the device first, so
@@ -435,7 +631,7 @@ _CANVAS_HTML = """<!doctype html>
         if (out && out._error) { fail(out._error.message); return; }
         addNext();
       }).catch(function (err) {
-        fail(err && err.message ? err.message : err);
+        fail(msgOf(err));
       });
     }
     addNext();
@@ -444,47 +640,60 @@ _CANVAS_HTML = """<!doctype html>
     var w = !!state.writable;
     var dirty = totalCached() > 0 || state.pendingPages > 0;
     var total = effectiveTotal();
-    document.getElementById("pageinfo").textContent =
-      state.page + " / " + total + (isPending(state.page) ? " (new)" : "");
+    $("pageinfo").textContent =
+      state.page + " / " + total + (isPending(state.page) ? " (neu)" : "");
     // Lock page navigation while drawing so strokes can't be stranded on a page
-    // the user has navigated away from. They click "Done drawing" to move pages.
+    // the user has navigated away from. They click "Fertig" to move pages.
     var navLock = state.busy || state.drawing;
-    document.getElementById("prev").disabled = navLock || state.page <= 1;
-    document.getElementById("next").disabled = navLock || state.page >= total;
-    var addBtn = document.getElementById("addpage");
-    // +Page only applies to native notebooks (PDFs/EPUBs have fixed pages).
+    $("prev").disabled = navLock || state.page <= 1;
+    $("next").disabled = navLock || state.page >= total;
+    var hasDoc = !!state.document && !state.noImage;
+    var orig = $("orig");
+    orig.hidden = !hasDoc;
+    orig.disabled = state.busy || state.fullRes || isPending(state.page);
+    var tt = $("texttoggle");
+    tt.hidden = !hasDoc;
+    tt.disabled = state.busy || isPending(state.page);
+    var addBtn = $("addpage");
+    // +Seite only applies to native notebooks (PDFs/EPUBs have fixed pages).
     addBtn.hidden = !(w && state.fileType === "notebook");
     addBtn.disabled = state.busy || state.drawing;
-    var drawBtn = document.getElementById("draw");
+    var drawBtn = $("draw");
     drawBtn.hidden = !w;
-    drawBtn.textContent = state.drawing ? "Done drawing" : "Draw";
-    document.getElementById("tools").hidden = !(w && state.drawing);
-    document.getElementById("undo").disabled = state.busy || pageStrokes().length === 0;
-    var save = document.getElementById("save");
-    var cancel = document.getElementById("cancel");
+    drawBtn.textContent = state.drawing ? "Fertig" : "Zeichnen";
+    $("tools").hidden = !(w && state.drawing);
+    $("undo").disabled = state.busy || pageStrokes().length === 0;
+    var save = $("save");
+    var cancel = $("cancel");
     save.hidden = cancel.hidden = !w;
     save.disabled = state.busy || !dirty;
     cancel.disabled = state.busy || !dirty;
-    var footer = document.getElementById("footer");
+    var fm = $("foot-mode");
     if (!w) {
       // Distinguish the two reasons a page isn't writable so the canvas message
       // matches what the draw tool would return: read-only MODE vs non-SSH
       // TRANSPORT (write is on, but native write-back needs the SSH transport).
+      fm.className = "";
       if (state.writeMode && state.transport && state.transport !== "ssh") {
-        footer.textContent =
+        fm.textContent =
           "View-only over this connection — connect via SSH (USB cable + SSH enabled) to draw.";
       } else {
-        footer.textContent = "Read-only viewer";
+        fm.textContent = "Read-only viewer";
       }
     } else if (dirty) {
       var parts = [];
-      if (state.pendingPages > 0) parts.push(state.pendingPages + " new page(s)");
-      if (totalCached() > 0) parts.push(totalCached() + " stroke(s)");
-      footer.innerHTML = '<span class="dirty">' + parts.join(" + ") +
-        " unsaved — Save writes them to your reMarkable.</span>";
+      if (state.pendingPages > 0) parts.push(state.pendingPages + " neue Seite(n)");
+      if (totalCached() > 0) parts.push(totalCached() + " Strich(e)");
+      fm.className = "dirty";
+      fm.textContent = parts.join(" + ") +
+        " ungespeichert – Speichern schreibt auf dein reMarkable.";
     } else {
-      footer.textContent = "Draw mode — strokes are saved to your reMarkable on Save.";
+      fm.className = "";
+      fm.textContent =
+        "Zeichenmodus – Striche werden beim Speichern auf dein reMarkable geschrieben.";
     }
+    $("foot-meta").textContent = state.imgInfo ? "· " + state.imgInfo : "";
+    $("ocr").disabled = state.textBusy || state.busy || !state.document;
   }
 
   function addPage() {
@@ -494,7 +703,29 @@ _CANVAS_HTML = """<!doctype html>
     goto(effectiveTotal()); // navigate to the newly added (pending) page
   }
 
-  function goto(page) {
+  // Fetch a page via the app-only tool; if that call itself errors, fall back
+  // once to the model-visible remarkable_canvas tool. Resolves to the
+  // structuredContent or rejects with a readable Error.
+  function fetchPage(page, extra) {
+    var args = { document: state.document, page: page };
+    for (var k in (extra || {})) args[k] = extra[k];
+    return rpc("tools/call", { name: "remarkable_canvas_page", arguments: args })
+      .catch(function () {
+        return rpc("tools/call", {
+          name: "remarkable_canvas",
+          arguments: { document: state.document, page: page },
+        });
+      })
+      .then(function (result) {
+        var d = digOut(result);
+        if (d && !d._error && !d.error) return d;
+        throw new Error(errMsg(result) || "Das Tool lieferte keine Seitendaten.");
+      }, function (err) {
+        throw new Error(msgOf(err));
+      });
+  }
+
+  function goto(page, extra) {
     if (state.busy || !state.document) return;
     if (page < 1 || page > effectiveTotal()) return;
     if (isPending(page)) {
@@ -504,27 +735,88 @@ _CANVAS_HTML = """<!doctype html>
       return;
     }
     state.busy = true;
-    render({});
-    rpc("tools/call", {
-      name: "remarkable_canvas",
-      arguments: { document: state.document, page: page },
-    }).then(function (result) {
+    setNote("Lade Seite " + page + "…");
+    refreshControls();
+    var args = extra || {};
+    if (state.textOpen && !("include_text" in args)) args.include_text = true;
+    fetchPage(page, args).then(function (d) {
       state.busy = false;
-      render(digOut(result) || {});
+      render(d);
     }).catch(function (err) {
       state.busy = false;
-      setStatus("Failed to load page: " + (err && err.message ? err.message : err));
+      setNote("");
+      setStatus("Seite konnte nicht geladen werden: " + msgOf(err), true);
+      refreshControls();
     });
   }
 
-  document.getElementById("prev").onclick = function () { goto(state.page - 1); };
-  document.getElementById("next").onclick = function () { goto(state.page + 1); };
-  document.getElementById("addpage").onclick = addPage;
-  document.getElementById("draw").onclick = function () { setDrawing(!state.drawing); };
-  document.getElementById("undo").onclick = undo;
-  document.getElementById("save").onclick = saveEdits;
-  document.getElementById("cancel").onclick = cancelEdits;
-  document.getElementById("full").onclick = function () {
+  function loadText(withOcr) {
+    if (state.textBusy || !state.document) return;
+    state.textBusy = true;
+    setNote(withOcr ? "Erkenne Handschrift…" : "Lade Text…");
+    refreshText();
+    var args = { include_text: true };
+    if (withOcr) args.include_ocr = true;
+    var page = state.page;
+    fetchPage(page, args).then(function (d) {
+      state.textBusy = false;
+      setNote("");
+      if (state.page === page) applyText(d);
+      refreshText();
+    }).catch(function (err) {
+      state.textBusy = false;
+      setNote("Text konnte nicht geladen werden: " + msgOf(err), "err");
+      refreshText();
+    });
+  }
+  function toggleText() {
+    state.textOpen = !state.textOpen;
+    refreshText();
+    notifySize();
+    if (state.textOpen && (!state.text.loaded || state.text.page !== state.page)) loadText(false);
+  }
+  function correctionText() {
+    var t = $("textarea").value;
+    return "Korrektur zu " + (state.docName || state.document) + ", Seite " +
+      state.page + ":" + NL + t;
+  }
+  function sendCorrection(kind) {
+    if (!state.text.loaded) return;
+    var text = correctionText();
+    var req;
+    if (kind === "context") {
+      req = rpc("ui/update-model-context", {
+        content: [{ type: "text", text: text }],
+        structuredContent: {
+          document: state.document, page: state.page,
+          corrected_text: $("textarea").value,
+          original_text: state.text.original, text_source: state.text.source,
+        },
+      });
+    } else {
+      req = rpc("ui/message", { role: "user", content: { type: "text", text: text } });
+    }
+    setNote("Sende…");
+    req.then(function () {
+      setNote(kind === "context" ? "Korrektur übernommen." : "Ins Gespräch gesendet.", "ok");
+    }).catch(function (err) {
+      setNote("Senden fehlgeschlagen: " + msgOf(err), "err");
+    });
+  }
+
+  $("prev").onclick = function () { goto(state.page - 1); };
+  $("next").onclick = function () { goto(state.page + 1); };
+  $("orig").onclick = function () { goto(state.page, { full_resolution: true }); };
+  $("texttoggle").onclick = toggleText;
+  $("ocr").onclick = function () { loadText(true); };
+  $("apply").onclick = function () { sendCorrection("context"); };
+  $("send").onclick = function () { sendCorrection("message"); };
+  $("addpage").onclick = addPage;
+  $("draw").onclick = function () { setDrawing(!state.drawing); };
+  $("undo").onclick = undo;
+  $("save").onclick = saveEdits;
+  $("cancel").onclick = cancelEdits;
+  $("full").onclick = function () {
     var want = state.displayMode === "fullscreen" ? "inline" : "fullscreen";
     rpc("ui/request-display-mode", { mode: want }).then(function (res) {
       // Host returns the mode actually set (may differ from the request).
@@ -532,15 +824,13 @@ _CANVAS_HTML = """<!doctype html>
       if (want === "fullscreen" && state.displayMode !== "fullscreen") {
         // Host accepted the call but didn't switch -> treat as unsupported.
         state.fullscreenUnsupported = true;
-        document.getElementById("footer").textContent =
-          "This client does not support fullscreen.";
+        setNote("Dieser Client unterstützt keinen Vollbildmodus.");
       }
       updateDisplayModeButton();
       sizeOverlay(); redrawOverlay(); notifySize();
     }).catch(function () {
       state.fullscreenUnsupported = true;
-      document.getElementById("footer").textContent =
-        "This client does not support fullscreen.";
+      setNote("Dieser Client unterstützt keinen Vollbildmodus.");
       updateDisplayModeButton();
     });
   };
@@ -548,7 +838,7 @@ _CANVAS_HTML = """<!doctype html>
   window.addEventListener("message", function (event) {
     var msg = event.data;
     if (!msg || msg.jsonrpc !== "2.0") return;
-    if (msg.id !== undefined && (("result" in msg) || ("error" in msg))) {
+    if (msg.id !== undefined && !msg.method && (("result" in msg) || ("error" in msg))) {
       var p = pending[msg.id];
       if (p) {
         delete pending[msg.id];
@@ -556,11 +846,15 @@ _CANVAS_HTML = """<!doctype html>
       }
       return;
     }
-    // Host-initiated request: the spec sends ui/resource-teardown before
-    // removing the View. We can't persist async work mid-teardown, so just
-    // acknowledge so the host isn't left waiting. (The View cannot close itself.)
-    if (msg.id !== undefined && msg.method === "ui/resource-teardown") {
-      post({ jsonrpc: "2.0", id: msg.id, result: {} });
+    // Host-initiated requests. ui/resource-teardown is sent before the View is
+    // removed; acknowledge so the host isn't left waiting. ping must be answered.
+    if (msg.id !== undefined && msg.method) {
+      if (msg.method === "ui/resource-teardown" || msg.method === "ping") {
+        post({ jsonrpc: "2.0", id: msg.id, result: {} });
+      } else {
+        post({ jsonrpc: "2.0", id: msg.id,
+          error: { code: -32601, message: "Method not found: " + msg.method } });
+      }
       return;
     }
     // Input/result asymmetry (per the MCP Apps spec): tool-input params are
@@ -575,12 +869,19 @@ _CANVAS_HTML = """<!doctype html>
       return;
     }
     if (msg.method === "ui/notifications/tool-result") {
-      render(digOut(msg.params) || {});
+      var d = digOut(msg.params);
+      if (d) render(d);
+      else setStatus(errMsg(msg.params) || "Das Tool-Ergebnis enthält keine Seitendaten.", true);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-cancelled") {
+      var why = msg.params && msg.params.reason;
+      setStatus("Abgebrochen" + (why ? ": " + why : "."), true);
       return;
     }
     if (msg.method === "ui/notifications/host-context-changed") {
-      // Host pushes partial context updates (theme, displayMode, available
-      // modes, resize). Merge display-mode fields and refresh the control.
+      // Host pushes partial context updates (theme, styles, displayMode,
+      // available modes, resize).
       applyHostContext(msg.params || {});
       return;
     }
@@ -588,23 +889,20 @@ _CANVAS_HTML = """<!doctype html>
 
   window.addEventListener("resize", function () { sizeOverlay(); redrawOverlay(); notifySize(); });
 
-  // Handshake: announce the app (with protocol version + client info, as the
-  // spec requires) and the display modes it can use, then signal that we are
-  // ready to receive tool input/results.
-  rpc("ui/initialize", {
+  // Handshake (SEP-1865): announce the app and the display modes it can use,
+  // apply the host context from the reply, then signal readiness. The host
+  // sends nothing to the View before it receives `initialized`.
+  var initParams = {
     protocolVersion: "2026-01-26",
-    capabilities: {},
-    clientInfo: { name: "remarkable-canvas", version: "1" },
+    appInfo: { name: "remarkable-canvas", version: "2" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
-  }).then(function (res) {
+    clientInfo: { name: "remarkable-canvas", version: "2" }, // older hosts
+  };
+  rpc("ui/initialize", initParams).then(function (res) {
     state.appReady = true;
-    notify("ui/notifications/initialized", {});
-    // Capture host context (theme, supported display modes, dimensions) so the
-    // fullscreen control is only offered when the host actually supports it.
     if (res && res.hostContext) applyHostContext(res.hostContext);
     updateDisplayModeButton();
-    var d = digOut(res);
-    if (d) render(d);
+    notify("ui/notifications/initialized", {});
   }).catch(function () {
     // Some hosts push tool-input/result without a handshake reply; that's fine.
     state.appReady = true;
