@@ -136,7 +136,7 @@ class TestMCPServerInitialization:
 
         ``remarkable_author`` is SSH-only and therefore hidden in cloud mode, and
         ``remarkable_upload_link`` needs REMARKABLE_PUBLIC_URL, so the default
-        cloud surface is 17 tools (6 classic write tools + upload_base64 + tag + app-only canvas page).
+        cloud surface is 17 tools (6 classic write tools + upload_base64 + tag + canvas page).
         """
         tools = await _list_tools()
         assert len(tools) == 17, f"Expected 17 tools, got {len(tools)}"
