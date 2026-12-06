@@ -136,10 +136,10 @@ class TestMCPServerInitialization:
 
         ``remarkable_author`` is SSH-only and therefore hidden in cloud mode, and
         ``remarkable_upload_link`` needs REMARKABLE_PUBLIC_URL, so the default
-        cloud surface is 16 tools (6 classic write tools + upload_base64 + tag).
+        cloud surface is 17 tools (6 classic write tools + upload_base64 + tag + app-only canvas page).
         """
         tools = await _list_tools()
-        assert len(tools) == 16, f"Expected 16 tools, got {len(tools)}"
+        assert len(tools) == 17, f"Expected 17 tools, got {len(tools)}"
 
     @pytest.mark.asyncio
     async def test_tool_schemas(self):
@@ -1586,7 +1586,7 @@ class TestE2E:
         """Test that server can list all tools (e2e)."""
         tools = await _list_tools()
 
-        assert len(tools) == 16
+        assert len(tools) == 17
 
         # Check each tool has required properties and starts with remarkable_
         for tool in tools:
