@@ -1,6 +1,7 @@
 """Tests for tags, byte uploads (base64 / one-time links) and export download links."""
 
 import base64
+import hashlib
 import json
 import os
 from unittest.mock import Mock, patch
@@ -481,16 +482,12 @@ def _request(path_params, body=b"", method="PUT", headers=None):
 
 
 class TestUploadLinkStore:
-    def test_single_use_and_retry_after_rejection(self):
+    def test_token_is_consumed_by_first_claim(self):
         from remarkable_mcp.file_links import UploadLinkStore, UploadRequest
 
         store = UploadLinkStore()
         token, _ = store.create(UploadRequest(document_name="X"))
         assert store.claim(token) is not None
-        assert store.claim(token) is None  # busy while in use
-        store.release(token, consumed=False)
-        assert store.claim(token) is not None
-        store.release(token, consumed=True)
         assert store.claim(token) is None
 
     def test_expiry_and_bound(self):
@@ -513,7 +510,13 @@ class TestUploadLinkRoute:
         from remarkable_mcp.file_links import UploadRequest, handle_upload, upload_links
 
         token, _ = upload_links.create(
-            UploadRequest(document_name="Per Link", tags=["tagesplan"], create_folders=True)
+            UploadRequest(
+                document_name="Per Link",
+                tags=["tagesplan"],
+                create_folders=True,
+                size=len(MINI_PDF),
+                sha256=hashlib.sha256(MINI_PDF).hexdigest(),
+            )
         )
         response = await handle_upload(_request({"token": token}, MINI_PDF))
         assert response.status_code == 200, response.body
@@ -524,15 +527,34 @@ class TestUploadLinkRoute:
         assert again.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_bad_bytes_keep_token_for_retry(self, cloud):
+    @pytest.mark.parametrize("body", [MINI_PDF + b"x", MINI_PDF[:-1], MINI_PDF[:-1] + b"X"])
+    async def test_other_content_is_rejected_and_consumes_token(self, cloud, body):
         from remarkable_mcp.file_links import UploadRequest, handle_upload, upload_links
 
-        token, _ = upload_links.create(UploadRequest(document_name="Retry"))
+        token, _ = upload_links.create(
+            UploadRequest(
+                document_name="Bound",
+                size=len(MINI_PDF),
+                sha256=hashlib.sha256(MINI_PDF).hexdigest(),
+            )
+        )
+        bad = await handle_upload(_request({"token": token}, body))
+        assert bad.status_code == 422
+        assert cloud.live_docs() == []
+        retry = await handle_upload(_request({"token": token}, MINI_PDF))
+        assert retry.status_code == 404
+        assert cloud.live_docs() == []
+
+    @pytest.mark.asyncio
+    async def test_bad_bytes_consume_token(self, cloud):
+        from remarkable_mcp.file_links import UploadRequest, handle_upload, upload_links
+
+        token, _ = upload_links.create(UploadRequest(document_name="Once"))
         bad = await handle_upload(_request({"token": token}, b"<html>"))
         assert bad.status_code == 400
         assert json.loads(bad.body)["_error"]["type"] == "invalid_file"
-        good = await handle_upload(_request({"token": token}, MINI_PDF))
-        assert good.status_code == 200
+        again = await handle_upload(_request({"token": token}, MINI_PDF))
+        assert again.status_code == 404
 
     @pytest.mark.asyncio
     async def test_declared_oversize_is_rejected(self, cloud):
@@ -571,7 +593,12 @@ class TestUploadLinkRoute:
             try:
                 data = await _call_tool(
                     "remarkable_upload_link",
-                    {"document_name": "Plan", "parent_folder": "/Tagesplan"},
+                    {
+                        "document_name": "Plan",
+                        "parent_folder": "/Tagesplan",
+                        "size": len(MINI_PDF),
+                        "sha256": hashlib.sha256(MINI_PDF).hexdigest(),
+                    },
                 )
             finally:
                 mcp._tool_manager._tools.pop("remarkable_upload_link", None)
@@ -580,7 +607,9 @@ class TestUploadLinkRoute:
                 ]
         assert data["upload_url"].startswith("https://rm.example/files/upload/")
         token = data["upload_url"].rsplit("/", 1)[1]
-        assert upload_links.claim(token).parent_folder == "/Tagesplan"
+        claimed = upload_links.claim(token)
+        assert claimed.parent_folder == "/Tagesplan"
+        assert claimed.size == len(MINI_PDF)
         assert "curl" in data["curl"]
 
 
