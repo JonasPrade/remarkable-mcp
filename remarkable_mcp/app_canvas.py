@@ -902,7 +902,7 @@ def register_app_tools():
         open the interactive panel.
         </instructions>
         <parameters>
-        - document: Document name or path (use remarkable_browse to find documents)
+        - document: Document name, path or ID (IDs come from remarkable_browse)
         - page: Page number to open (default: 1, 1-indexed)
         </parameters>
         <examples>
