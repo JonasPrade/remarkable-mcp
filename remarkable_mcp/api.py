@@ -6,6 +6,7 @@ import json as json_module
 import logging
 import os
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -296,6 +297,18 @@ def register_and_get_token(one_time_code: str) -> str:
         return token_json
     except Exception as e:
         raise RuntimeError(str(e))
+
+
+def name_key(value: str) -> str:
+    """Comparison key for document and folder names.
+
+    reMarkable stores names exactly as the device or app sent them. Names typed
+    on the tablet or synced from macOS often arrive decomposed (NFD: ``u`` plus
+    a combining diaeresis), while a name typed by a user or an MCP client is
+    almost always composed (NFC: a single ``ü``). Both look identical but compare
+    unequal, so every name lookup must normalize before comparing.
+    """
+    return unicodedata.normalize("NFC", value or "").lower()
 
 
 def get_items_by_id(collection) -> Dict[str, Any]:

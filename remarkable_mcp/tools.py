@@ -33,6 +33,7 @@ from remarkable_mcp.api import (
     get_items_by_id,
     get_items_by_parent,
     get_rmapi,
+    name_key,
 )
 from remarkable_mcp.concurrency import run_blocking
 from remarkable_mcp.export_resources import PublishedExport, export_store
@@ -129,19 +130,23 @@ def _resolve_root_path(path: str) -> str:
 
 
 def _find_target_document(collection, items_by_id: dict, document: str):
-    """Find an in-scope document by display name or full path."""
+    """Find an in-scope document by ID, display name or full path."""
     root = _get_root_path()
+    by_id = items_by_id.get(document.strip())
+    if by_id is not None and not by_id.is_folder and not _is_cloud_archived(by_id):
+        if _is_within_root(get_item_path(by_id, items_by_id), root):
+            return by_id
     actual_document = _resolve_root_path(document) if document.startswith("/") else document
-    document_lower = actual_document.lower().strip("/")
+    document_key = name_key(actual_document).strip("/")
     for item in collection:
         if item.is_folder or _is_cloud_archived(item):
             continue
         item_path = get_item_path(item, items_by_id)
         if not _is_within_root(item_path, root):
             continue
-        if item.VissibleName.lower() == document_lower:
+        if name_key(item.VissibleName) == document_key:
             return item
-        if item_path.lower().strip("/") == document_lower:
+        if name_key(item_path).strip("/") == document_key:
             return item
     return None
 
@@ -368,7 +373,7 @@ async def remarkable_read(
     OCR uses Google Vision when configured, otherwise Tesseract.
     </instructions>
     <parameters>
-    - document: Document name or path (use remarkable_browse to find documents)
+    - document: Document name, path or ID (IDs come from remarkable_browse)
     - content_type: "text" (full), "raw" (PDF/EPUB only), "annotations" (notes only)
     - page: Extracted-content page number (default: 1). Physical document pages
       are reported separately as total_pages.
@@ -1006,7 +1011,7 @@ async def remarkable_browse(
         # Search mode: by name, by tags, or both. A tag filter without a query
         # searches the whole subtree under `path` (tags are rarely folder-local).
         if query or tags:
-            query_lower = (query or "").lower()
+            query_lower = name_key(query or "")
             scope = actual_path.rstrip("/") if actual_path not in ("", "/") else ""
             matches = []
 
@@ -1018,14 +1023,15 @@ async def remarkable_browse(
                 # Filter by root path
                 if not _is_within_root(item_path, root):
                     continue
-                if scope and not item_path.lower().startswith(scope.lower() + "/"):
+                if scope and not name_key(item_path).startswith(name_key(scope) + "/"):
                     continue
                 doc_tags, page_tags = _item_tags(item)
                 if tags and (item.is_folder or not matches_tags(tags, doc_tags, page_tags)):
                     continue
-                if query_lower in item.VissibleName.lower():
+                if query_lower in name_key(item.VissibleName):
                     match_info = {
                         "name": item.VissibleName,
+                        "id": item.ID,
                         "path": _apply_root_filter(item_path),
                         "type": "folder" if item.is_folder else "document",
                         "modified": (
@@ -1079,12 +1085,12 @@ async def remarkable_browse(
             current_parent = ""
 
             for i, part in enumerate(path_parts):
-                part_lower = part.lower()
+                part_lower = name_key(part)
                 found = False
                 found_document = None
 
                 for item in items_by_parent.get(current_parent, []):
-                    if item.VissibleName.lower() == part_lower:
+                    if name_key(item.VissibleName) == part_lower:
                         if item.is_folder:
                             current_parent = item.ID
                             found = True
@@ -1139,7 +1145,7 @@ async def remarkable_browse(
                     if available_docs:
                         # Check if user might be looking for a document
                         for doc_name in available_docs:
-                            if doc_name.lower() == part_lower:
+                            if name_key(doc_name) == part_lower:
                                 suggestion = (
                                     f"'{doc_name}' is a document. "
                                     f"Use remarkable_read('{doc_name}') to read it."
@@ -1806,7 +1812,7 @@ async def remarkable_image(
     archive and return a clear error when it is unavailable.
     </instructions>
     <parameters>
-    - document: Document name or path (use remarkable_browse to find documents)
+    - document: Document name, path or ID (IDs come from remarkable_browse)
     - page: Page number (default: 1, 1-indexed)
     - background: Background color as hex code. Supports RGB (#RRGGBB) or RGBA (#RRGGBBAA).
       Default is "#FBFBFB" (reMarkable paper color), or set REMARKABLE_BACKGROUND_COLOR
@@ -2422,7 +2428,7 @@ async def remarkable_export(
       links, or page attribution it cannot prove.
     </instructions>
     <parameters>
-    - document: Document name or path (use remarkable_browse to find documents).
+    - document: Document name, path or ID (IDs come from remarkable_browse).
     - output_format: "pdf" (default) or "markdown".
     - pdf_mode: PDF-only mode, "merged" (default) or "annotations".
     - include_ocr: Enable existing handwriting OCR for Markdown (default: False).

@@ -42,6 +42,7 @@ from remarkable_mcp.api import (
     get_item_path,
     get_items_by_id,
     get_rmapi,
+    name_key,
 )
 from remarkable_mcp.capabilities import client_supports_elicitation
 from remarkable_mcp.responses import make_error, make_response
@@ -796,7 +797,7 @@ def _resolve_parent_id(parent_path: str, items_by_id: dict, collection: list) ->
         if not item.is_folder:
             continue
         item_path = get_item_path(item, items_by_id).strip("/")
-        if item_path.lower() == parent_path.lower():
+        if name_key(item_path) == name_key(parent_path):
             return item.ID
 
     return None
@@ -808,7 +809,7 @@ def _resolve_document(
     """Find a document or folder by name or path.
 
     Args:
-        name_or_path: Document name or full path
+        name_or_path: Document ID, name or full path
         collection: Full list of items
         items_by_id: Dict mapping item IDs to items
         folders_only: If True, only match folders
@@ -816,17 +817,21 @@ def _resolve_document(
     Returns:
         The matching item, or None
     """
-    target = name_or_path.lower().strip("/")
+    by_id = items_by_id.get(name_or_path.strip())
+    if by_id is not None and (by_id.is_folder or not folders_only):
+        return by_id
+
+    target = name_key(name_or_path).strip("/")
 
     for item in collection:
         if folders_only and not item.is_folder:
             continue
-        # Match by name
-        if item.VissibleName.lower() == target:
+        # Match by name (Unicode-normalized, case-insensitive)
+        if name_key(item.VissibleName) == target:
             return item
         # Match by path
         item_path = get_item_path(item, items_by_id).strip("/")
-        if item_path.lower() == target:
+        if name_key(item_path) == target:
             return item
 
     return None
@@ -1169,7 +1174,7 @@ def _cloud_upload_bytes(
         for item in collection
         if not item.is_folder
         and item.Parent == parent_id
-        and item.VissibleName.lower() == name.lower()
+        and name_key(item.VissibleName) == name_key(name)
     ]
     replaced = []
     if existing and replace:
@@ -2189,7 +2194,7 @@ def register_write_tools():
             Cloud mode only (the default transport). Requires write mode.
             </instructions>
             <parameters>
-            - document: Document name or path.
+            - document: Document name, path or ID (from remarkable_browse).
             - add: Tags to add.
             - remove: Tags to remove.
             </parameters>
@@ -2437,7 +2442,7 @@ def register_write_tools():
             USB web interface.
             </instructions>
             <parameters>
-            - document: Name or path of the document/folder to move
+            - document: Name, path or ID of the document/folder to move
             - dest_folder: Destination folder path (use "/" for root)
             - defer_restart: SSH only. Skip the xochitl restart so a batch of
               writes can refresh once via remarkable_refresh() instead of once
@@ -2573,7 +2578,7 @@ def register_write_tools():
             USB web interface.
             </instructions>
             <parameters>
-            - document: Current name or path of the document/folder
+            - document: Current name, path or ID of the document/folder
             - new_name: New display name
             - defer_restart: SSH only. Skip the xochitl restart so a batch of
               writes can refresh once via remarkable_refresh() instead of once
@@ -2689,7 +2694,7 @@ def register_write_tools():
             automation).
             </instructions>
             <parameters>
-            - document: Name or path of the document/folder to delete
+            - document: Name, path or ID of the document/folder to delete
             - defer_restart: SSH only. Skip the xochitl restart so a batch of
               deletes can refresh once via remarkable_refresh() instead of once
               per delete. Sets "refresh_pending": true. Ignored in cloud mode.
