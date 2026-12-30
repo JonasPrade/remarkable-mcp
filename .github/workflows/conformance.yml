@@ -15,19 +15,19 @@ jobs:
   conformance:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "latest"
 
       - name: Set up Python
         run: uv python install 3.12
 
-      - uses: SamMorrowDrums/mcp-server-diff@v3
+      - uses: SamMorrowDrums/mcp-server-diff@9a3d5b2b4d1c88255f632522ad8bc04875c119bd # v3.1.0
         with:
           install_command: uv sync --frozen
           start_command: uv run python server.py
