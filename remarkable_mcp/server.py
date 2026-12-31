@@ -90,195 +90,103 @@ def _build_instructions() -> str:
     # desktop app's private sync cache).
     write_mode = not read_only_mode and not local_dir_mode
 
-    read_only_note = "" if write_mode else " All tablet and library operations are read-only."
+    # Clients cut long instructions (Claude Code after 4,096 characters), so rules
+    # that prevent damage come first and anything the tool descriptions already
+    # say (parameters, examples) stays out. test_server.py guards the length.
+    if write_mode:
+        instructions = """# reMarkable MCP Server
 
-    instructions = (
-        "# reMarkable MCP Server\n\n"
-        f"Access documents from your reMarkable tablet.{read_only_note}\n"
-        """
-## Available Tools
+Find, read, search, export and write documents on your reMarkable tablet.
 
-- `remarkable_browse(path, query, tags)` - Browse folders, search by name, or
-  find every document carrying a tag
-- `remarkable_read(document, content_type, page, grep)` - Read document content with pagination
-- `remarkable_recent(limit)` - Get recently modified documents
-- `remarkable_status()` - Check connection and diagnose issues
-- `remarkable_image(document, page, include_ocr)` - Get a PNG image with optional OCR
-- `remarkable_export(document, output_format)` - Export one document as a
-  temporary PDF or Markdown resource
-
-## Recommended Workflows
-
-### Finding and Reading Documents
-1. Use `remarkable_browse(query="keyword")` to search by name
-2. Use `remarkable_read("Document Name")` to get content
-3. Use `remarkable_read("Document", page=2)` to continue reading long documents
-4. Use `remarkable_read("Document", grep="pattern")` to search within a document
-
-### Getting Page Images
-Use `remarkable_image` when you need visual context:
-- Hand-drawn diagrams, sketches, or UI mockups
-- Content that text extraction might miss
-- Implementing designs based on hand-drawn wireframes
-
-Example: `remarkable_image("UI Mockup", page=1)` returns a PNG image
-Example: `remarkable_image("Notes", include_ocr=True)` returns image with extracted text
-
-### Exporting a Document
-Use `remarkable_export` for a complete PDF or structured Markdown artifact.
-Exports never modify the tablet, but they do create a server-managed temporary
-local file. The returned resource link expires after 15 minutes.
-
-### For Large Documents
-Use pagination to avoid overwhelming context. The response includes:
-- `page` / `content_pages` - current extracted-text position
-- `total_pages` - physical document page count
-- `more` - true if more content exists
-- `next_page` - page number to request next
-
-### Combining Tools
-- Browse → Read: Find documents first, then read them
-- Recent → Read: Check what was recently modified, then read specific ones
-- Read with grep: Search for specific content within large documents
-- Browse → Image: Find a document then get its visual representation
-
-## MCP Resources
-
-Documents are registered as resources for direct access:
-- `remarkable:///{path}.txt` - Get full extracted text content in one request
-- `remarkableimg:///{path}.page-{N}.png` - Get PNG image of page N (notebooks only)
-- `remarkableexport:///{format}/{id}` - Fetch a temporary generated export
-- Use resources when you need complete document content without pagination
+## Safety
 """
-    )
-
-    # Add transport-specific instructions
-    if local_dir_mode:
-        instructions += """
-## Local Directory Mode (Active)
-
-Reading from a local reMarkable data directory (typically the official
-desktop app's sync folder). Fully offline and device-free:
-- **Raw file access**: Use `content_type="raw"` to get original PDF/EPUB text
-- **Read-only**: the folder is the desktop app's sync cache, so write tools
-  are disabled in this mode. Content freshness depends on the desktop app
-  syncing (keep it running/signed in).
-
-### Content Types for remarkable_read
-- `"text"` (default) - Full content: raw PDF/EPUB text + annotations
-- `"raw"` - Only original PDF/EPUB text (no annotations)
-- `"annotations"` - Only typed text, highlights, and OCR content
+        if usb_web_mode and not ssh_mode:
+            instructions += """- Only uploads are available over USB web (PDF/EPUB, or Markdown
+  rendered as a PDF). They go to the root folder and tags are ignored; mkdir,
+  move, rename and delete require SSH mode.
 """
-    elif ssh_mode:
-        instructions += """
-## SSH Mode (Active)
-
-You're connected directly to the tablet via SSH. This enables:
-- **Raw file access**: Use `content_type="raw"` to get original PDF/EPUB text
-- **Raw resources**: `remarkableraw:///{path}.pdf` or `.epub` for original files
-- **Faster operations**: Direct tablet access is 10-100x faster than cloud
-
-### Content Types for remarkable_read
-- `"text"` (default) - Full content: raw PDF/EPUB text + annotations
-- `"raw"` - Only original PDF/EPUB text (no annotations)
-- `"annotations"` - Only typed text, highlights, and OCR content
+        elif ssh_mode:
+            instructions += """- `remarkable_delete` is destructive and immediate: confirm with the
+  user first.
+- Writes change the tablet's filesystem. Verify them with `remarkable_browse`.
+- Concurrent writes share one xochitl refresh. For explicit batches, pass
+  `defer_restart=True` to each write (or set `REMARKABLE_DEFER_RESTART=1`) and
+  call `remarkable_refresh` once at the end.
 """
-        if write_mode:
-            instructions += """
-## Write Tools (Active)
-
-Write operations are enabled. These tools modify your tablet's filesystem:
-
-- `remarkable_upload(file_path, parent_folder, document_name, tags, defer_restart)` -
-  Upload a PDF/EPUB
-- `remarkable_markdown_to_pdf(markdown, document_name, parent_folder, tags, defer_restart)` -
-  Render Markdown as a PDF and upload it (optionally tagged)
-- `remarkable_mkdir(folder_name, parent, defer_restart)` - Create a folder
-- `remarkable_move(document, dest_folder, defer_restart)` - Move a document/folder
-- `remarkable_rename(document, new_name, defer_restart)` - Rename a document/folder
-- `remarkable_delete(document, defer_restart, permanent)` - Delete a document/folder
-- `remarkable_author(method, ..., defer_restart)` - Author native ink/notebooks
-- `remarkable_refresh()` - Restart xochitl once to apply writes deferred with `defer_restart=True`
-
-### Safety
-- **Delete is destructive** and immediate — the MCP client should confirm with the user first
-- Concurrent writes are serialized and share one bounded xochitl refresh; every
-  participating call waits for that refresh before returning success
-- For explicit batches, pass `defer_restart=True` to each write (or set
-  `REMARKABLE_DEFER_RESTART=1`) and call `remarkable_refresh()` once at the end
-- Use `remarkable_browse()` to verify changes after write operations
-- Run with `--read-only` to disable all write tools
-"""
-    elif usb_web_mode:
-        if write_mode:
-            instructions += """
-## Write Tools (Active — USB Web)
-
-Upload is available via the USB web interface:
-
-- `remarkable_upload(file_path)` - Upload a PDF/EPUB file
-- `remarkable_markdown_to_pdf(markdown, document_name)` - Render Markdown as a
-  named PDF and upload it to the root folder (tags are ignored over USB web)
-
-Note: mkdir, move, rename, and delete require SSH mode.
-"""
-    else:
-        instructions += """
-## Cloud Mode (Active)
-
-Connected via reMarkable Cloud API. Some features require SSH mode:
-- Raw PDF/EPUB file downloads
-- `content_type="raw"` parameter
-
-For faster access and raw files, consider SSH mode: `uvx remarkable-mcp --ssh`
-"""
-        if write_mode:
-            instructions += """
-## Write Tools (Active)
-
-Write operations are enabled (the default). These tools modify your cloud library
-and sync to all your devices:
-
-- `remarkable_upload(file_path, parent_folder, document_name, tags, replace)` -
-  Upload a PDF/EPUB that already exists on the server
-- `remarkable_upload_link(document_name, parent_folder, tags, replace)` - Get a
-  one-time HTTPS link and send your own PDF/EPUB with curl (only listed when the
-  server has a public URL; preferred for files you generate)
-- `remarkable_upload_base64(content_base64, document_name, parent_folder, tags, replace)` -
-  Upload a small PDF/EPUB sent inline as base64
-- `remarkable_tag(document, add, remove)` - Add or remove document tags
-- `remarkable_markdown_to_pdf(markdown, document_name, parent_folder, tags)` - Render
-  Markdown as a PDF and upload it (optionally tagged)
-- `remarkable_mkdir(folder_name, parent)` - Create a folder
-- `remarkable_move(document, dest_folder)` - Move a document/folder
-- `remarkable_rename(document, new_name)` - Rename a document/folder
-- `remarkable_delete(document)` - Delete a document/folder (destructive)
-
-### Safety
-- **Delete is destructive** — the MCP client should confirm with the user first
+        else:
+            instructions += """- `remarkable_delete` is destructive: confirm with the user first.
 - `replace=True` on uploads refuses to replace a document that has handwriting
-  unless `force_replace=True`; replaced versions go to the trash
-- Changes sync to your devices; use `remarkable_browse()` to verify them
-- Run with `--read-only` to disable all write tools
+  unless `force_replace=True`; replaced versions go to the trash.
+- Writes sync to all devices. Verify them with `remarkable_browse`.
+- To upload a file you generated, prefer `remarkable_upload_link` when it is
+  listed, else `remarkable_upload_base64` for small files. `remarkable_upload`
+  only takes a path that already exists on the server.
+"""
+        instructions += "- The server option `--read-only` disables all write tools.\n"
+    else:
+        instructions = """# reMarkable MCP Server
+
+Find, read, search and export documents from your reMarkable tablet. All tablet
+and library operations are read-only.
 """
 
-    # Add OCR instructions based on configuration
+    # OCR behavior depends on configuration
     uses_google_vision = ocr_backend == "google" or (ocr_backend == "auto" and has_google_vision)
     if uses_google_vision:
         instructions += """
-## OCR (Google Vision Selected)
-
-Google Vision will be tried first. If it is unavailable or detects no text,
-OCR falls back to local Tesseract.
-Use `include_ocr=True` with `remarkable_read()` to extract handwritten content.
+## Handwriting (OCR: Google Vision)
+Pass `include_ocr=True` to extract handwriting. Google Vision runs first and
+falls back to local Tesseract if it is unavailable or detects no text.
 """
     else:
         instructions += """
-## OCR (Tesseract Active)
+## Handwriting (OCR: Tesseract)
+Pass `include_ocr=True` to extract handwriting. Local Tesseract is poor at
+handwriting, so check important passages against `remarkable_image`. Better
+results need GOOGLE_VISION_API_KEY with REMARKABLE_OCR_BACKEND=auto or google.
+"""
 
-Tesseract will be used for local OCR but works poorly on handwriting.
-For better handwriting recognition, configure GOOGLE_VISION_API_KEY and use
-REMARKABLE_OCR_BACKEND=auto (the default) or google.
+    instructions += """
+## Reading
+- Find documents with `remarkable_browse(query=...)` or `remarkable_recent`, then
+  open them with `remarkable_read`.
+- Long documents are paginated: while `more` is true, request `next_page`. Use
+  `grep` to go straight to a passage.
+- Use `remarkable_image` for sketches, diagrams and anything text extraction misses.
+- `remarkable_export` returns a temporary PDF or Markdown link that expires after
+  15 minutes; it never modifies the tablet.
+- Resources give direct access: `remarkable:///{path}.txt` (full text) and
+  `remarkableimg:///{path}.page-{N}.png` (notebook pages).
+"""
+
+    # Transport-specific reading notes
+    if local_dir_mode or ssh_mode:
+        instructions += """- `content_type` of `remarkable_read`: `"text"` (default, source text
+  plus annotations), `"raw"` (only the original PDF/EPUB text), `"annotations"` (only
+  typed text, highlights and OCR).
+"""
+    if local_dir_mode:
+        instructions += """
+## Connection: Local Directory Mode
+Reads the desktop app's sync folder, offline. It is only as fresh as the desktop
+app's last sync, so keep the app running and signed in.
+"""
+    elif ssh_mode:
+        instructions += """- `remarkableraw:///{path}.pdf` or `.epub` returns the original file.
+
+## Connection: SSH Mode
+Connected directly to the tablet.
+"""
+    elif usb_web_mode:
+        instructions += """
+## Connection: USB Web Mode
+Connected through the tablet's USB web interface.
+"""
+    else:
+        instructions += """
+## Connection: Cloud Mode
+Connected via the reMarkable Cloud API. Raw PDF/EPUB files and
+`content_type="raw"` need SSH mode (`uvx remarkable-mcp --ssh`).
 """
 
     return instructions

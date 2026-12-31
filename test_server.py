@@ -6666,6 +6666,50 @@ class TestCLIFlags:
         with patch.dict(os.environ, {"REMARKABLE_READ_ONLY": "1"}):
             instructions = _build_instructions()
         assert "remarkable_markdown_to_pdf" not in instructions
+        assert "remarkable_delete" not in instructions
+        assert "remarkable_upload" not in instructions
+
+    @pytest.mark.parametrize("read_only", ["", "1"])
+    @pytest.mark.parametrize("google_key", ["", "key"])
+    @pytest.mark.parametrize(
+        "mode",
+        ["", "REMARKABLE_USE_SSH", "REMARKABLE_USE_USB_WEB", "REMARKABLE_USE_LOCAL_DIR"],
+    )
+    def test_instructions_fit_client_limit(self, mode, google_key, read_only):
+        """Claude Code cuts server instructions after 4,096 characters."""
+        from remarkable_mcp.server import _build_instructions
+
+        env = {
+            "REMARKABLE_USE_SSH": "",
+            "REMARKABLE_USE_USB_WEB": "",
+            "REMARKABLE_USE_LOCAL_DIR": "",
+            "REMARKABLE_LOCAL_DIR": "",
+            "REMARKABLE_READ_ONLY": read_only,
+            "REMARKABLE_OCR_BACKEND": "auto",
+            "GOOGLE_VISION_API_KEY": google_key,
+        }
+        if mode:
+            env[mode] = "1"
+        with patch.dict(os.environ, env):
+            instructions = _build_instructions()
+        assert len(instructions) <= 3000  # leaves room below the client limit
+        assert "## Handwriting" in instructions
+
+    def test_cloud_instructions_put_safety_first(self):
+        from remarkable_mcp.server import _build_instructions
+
+        env = {
+            "REMARKABLE_USE_SSH": "",
+            "REMARKABLE_USE_USB_WEB": "",
+            "REMARKABLE_USE_LOCAL_DIR": "",
+            "REMARKABLE_LOCAL_DIR": "",
+            "REMARKABLE_READ_ONLY": "",
+        }
+        with patch.dict(os.environ, env):
+            instructions = _build_instructions()
+        start = instructions[:1000]
+        assert "`remarkable_delete` is destructive" in start
+        assert "force_replace=True" in start
 
     def test_http_preserves_explicit_ssh_key(self):
         from remarkable_mcp import cli
