@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # "Run workflow" auf main: prüfen und ausrollen, ohne neuen Merge.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -87,3 +89,44 @@ jobs:
           nix-instantiate --eval --strict
           -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/0e251e24a4f24e036a084b6b4b2d2491af4167f4.tar.gz
           tests/nixos-module-eval.nix
+
+  # Rollt jeden geprüften Stand von main auf Jonas' Server aus (docs/deployment.md).
+  deploy:
+    needs: [lint, test, build]
+    if: github.repository == 'JonasPrade/remarkable-mcp' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions: {}
+    # Ein Abbruch mitten im Umstieg wäre schlechter als kurzes Warten.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      # Der Schlüssel darf auf dem Server nur update.sh --ssh starten. Übergeben
+      # wird allein der Commit, geprüft wird er dort.
+      - name: Deploy over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.DEPLOY_SSH_HOST_KEY }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_KEY DEPLOY_HOST_KEY; do
+            [ -n "${!name}" ] || { echo "::error::$name fehlt in der Environment production"; exit 1; }
+          done
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          printf 'deploy-server %s\n' "$DEPLOY_HOST_KEY" > ~/.ssh/deploy_known_hosts
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o HostKeyAlias=deploy-server \
+              -o UserKnownHostsFile=~/.ssh/deploy_known_hosts \
+              -o ConnectTimeout=20 \
+              -o ServerAliveInterval=15 \
+              "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA"
